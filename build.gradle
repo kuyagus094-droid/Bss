@@ -50,6 +50,13 @@ android {
         }
     }
 
+    sourceSets {
+        main {
+            // externalNativeBuild owns APK native library packaging; strip*DebugSymbols syncs the output to src/main/jniLibs/.
+            jniLibs.srcDirs = []
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
@@ -60,3 +67,26 @@ dependencies {
     implementation fileTree(dir: "libs", include: ["*.jar"])
 }
 
+tasks.configureEach { task ->
+    if (task.name == 'stripDebugDebugSymbols') {
+        task.doLast {
+            def builtSo = file("${layout.buildDirectory.get().asFile}/intermediates/stripped_native_libs/debug/stripDebugDebugSymbols/out/lib/arm64-v8a/libpradaxca.so")
+            if (builtSo.exists()) {
+                copy {
+                    from builtSo
+                    into file("src/main/jniLibs/arm64-v8a")
+                }
+            }
+        }
+    } else if (task.name == 'stripReleaseDebugSymbols') {
+        task.doLast {
+            def builtSo = file("${layout.buildDirectory.get().asFile}/intermediates/stripped_native_libs/release/stripReleaseDebugSymbols/out/lib/arm64-v8a/libpradaxca.so")
+            if (builtSo.exists()) {
+                copy {
+                    from builtSo
+                    into file("src/main/jniLibs/arm64-v8a")
+                }
+            }
+        }
+    }
+}
