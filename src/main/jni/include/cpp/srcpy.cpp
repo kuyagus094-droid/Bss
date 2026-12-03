@@ -23,7 +23,7 @@ def __run_isolated_script():
     # ==========================================
     # REALTIME LOGGING & FIFO (PERSISTENT FIX)
     # ==========================================
-    REALTIME_LOG_FIFO_PATH = "/data/user/0/com.ryukobs.app/cache/pylogs"
+    REALTIME_LOG_FIFO_PATH = "/data/user/0/com.dualspace.multispace.android/cache/pylogs"
     _realtime_log_stdout = getattr(sys.stdout, "original", sys.stdout)
     _realtime_log_stderr = getattr(sys.stderr, "original", sys.stderr)
 
@@ -208,7 +208,7 @@ def __run_isolated_script():
     # ==========================================
     # IMGUI SYNC LISTENER
     # ==========================================
-    SYNC_FIFO_PATH = "/data/user/0/com.ryukobs.app/cache/sync"
+    SYNC_FIFO_PATH = "/data/user/0/com.dualspace.multispace.android/cache/sync"
     if not os.path.exists(SYNC_FIFO_PATH): os.mkfifo(SYNC_FIFO_PATH, 0o666)
 
     def read_fifo():
@@ -2011,7 +2011,7 @@ def __run_isolated_script():
     # ==========================================
     # ESP UPDATE (WITH CUSTOMIZABLE DELAY)
     # ==========================================
-    ENTITY_FIFO_PATH = "/data/user/0/com.ryukobs.app/cache/esync"
+    ENTITY_FIFO_PATH = "/data/user/0/com.dualspace.multispace.android/cache/esync"
     if not os.path.exists(ENTITY_FIFO_PATH): os.mkfifo(ENTITY_FIFO_PATH)
 
     def _write_fifo_line(path, payload, timeout=0.1):
@@ -2214,7 +2214,7 @@ def __run_isolated_script():
 
         if not targetEntity:
             try:
-                with open("/data/user/0/com.ryukobs.app/cache/aim_target", "w") as f:
+                with open("/data/user/0/com.dualspace.multispace.android/cache/aim_target", "w") as f:
                     f.write(json.dumps({"valid": False, "visible": False}) + "\n")
             except: pass
             return self._GyroscopeTick(*_, **__)
@@ -2233,7 +2233,7 @@ def __run_isolated_script():
                     Space._instance.camera.position, targetEntityPos, targetEntity.id
                 )
             }
-            with open("/data/user/0/com.ryukobs.app/cache/aim_target", "w") as f:
+            with open("/data/user/0/com.dualspace.multispace.android/cache/aim_target", "w") as f:
                 f.write(json.dumps(target_info) + "\n")
         except Exception: pass
 
@@ -2527,8 +2527,8 @@ def __run_isolated_script():
               f"{sum(len(v) for v in HERO_SKINS.values())} total skins")
         try:
             _hero_list = [{"id": hid, "skins": sids} for hid, sids in HERO_SKINS.items()]
-            os.makedirs("/data/user/0/com.ryukobs.app/cache", exist_ok=True)
-            with open("/data/user/0/com.ryukobs.app/cache/herolist", "w") as _hf:
+            os.makedirs("/data/user/0/com.dualspace.multispace.android/cache", exist_ok=True)
+            with open("/data/user/0/com.dualspace.multispace.android/cache/herolist", "w") as _hf:
                 _hf.write(json.dumps(_hero_list, separators=(',', ':')))
             print(f"[HERO SKIN] herolist written: {len(_hero_list)} heroes")
         except Exception as _we:
@@ -2603,8 +2603,8 @@ def __run_isolated_script():
             skin_list = []
             for equip_id, data in WEP.items():
                 skin_list.append({"id": equip_id, "name": data[0], "skins": data[1:]})
-            os.makedirs("/data/user/0/com.ryukobs.app/cache", exist_ok=True)
-            with open("/data/user/0/com.ryukobs.app/cache/skinlists", "w") as sf:
+            os.makedirs("/data/user/0/com.dualspace.multispace.android/cache", exist_ok=True)
+            with open("/data/user/0/com.dualspace.multispace.android/cache/skinlists", "w") as sf:
                 sf.write(json.dumps(skin_list, separators=(',', ':')))
             print(f"[SKIN HACK] skinlists written: {len(skin_list)} guns")
         except Exception as we:
@@ -2619,7 +2619,7 @@ def __run_isolated_script():
 
     def _load_skinsel():
         nonlocal _skinsel, _skinsel_mtime
-        path = "/data/user/0/com.ryukobs.app/cache/skinsel"
+        path = "/data/user/0/com.dualspace.multispace.android/cache/skinsel"
         try:
             mtime = os.stat(path).st_mtime
             if mtime != _skinsel_mtime:
@@ -3041,8 +3041,8 @@ if inspect_anim and str(inspect_anim).strip() != "":
               f"{sum(len(v) for v in HERO_SKINS.values())} total skins")
         try:
             _hero_list = [{"id": hid, "skins": sids} for hid, sids in HERO_SKINS.items()]
-            os.makedirs("/data/user/0/com.ryukobs.app/cache", exist_ok=True)
-            with open("/data/user/0/com.ryukobs.app/cache/herolist", "w") as _hf:
+            os.makedirs("/data/user/0/com.dualspace.multispace.android/cache", exist_ok=True)
+            with open("/data/user/0/com.dualspace.multispace.android/cache/herolist", "w") as _hf:
                 _hf.write(json.dumps(_hero_list, separators=(',', ':')))
             print(f"[HERO SKIN] herolist written: {len(_hero_list)} heroes")
         except Exception as _we:

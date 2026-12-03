@@ -43,9 +43,6 @@
 #include <iomanip>
 #include <algorithm>
 #include <poll.h>
-#include <openssl/md5.h>
-#include <openssl/hmac.h>
-#include <curl/curl.h>
 #include <sys/system_properties.h>
 #include "Main/Header.hpp"
 #include "Main/ANwCreator.hpp"
@@ -76,7 +73,6 @@
 #include "Font/Custom.h"
 #include "Font/flamee.h"
 #include "Font/Japan.h"
-#include "Font/lexend_bold.h"
 #include "Font/Pubg_Font.h"
 #include "Font/ubuntu_medium.h"
 #include "imgui/font_awesome.h"
@@ -130,26 +126,14 @@ namespace font {
 static std::string myLauncherVersion = xorstr_("3.1");
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
-static const std::string KEY_SAVE_PATH    = std::string(xorstr_("/sdcard/RyukoBSMod/key/rbskey"));
 static const std::string CONFIG_SAVE_PATH = std::string(xorstr_("/sdcard/RyukoBSMod/config/rbscfg"));
 static const std::string UUID_SAVE_PATH   = std::string(xorstr_("/sdcard/RyukoBSMod/files/rbshwid"));
 
-// ─── Auth State (matches draw.h exactly) ─────────────────────────────────────
-static std::atomic<uint32_t> auth_state(0x8A8A8A8A);
-const  uint32_t AUTH_SUCCESS = 0xC4A3F921;
-static std::atomic<bool>     is_authenticating(false);
-static char                  user_input_key[64]  = "";
-static char                  auth_status[256]     = "Waiting for key..."; 
 static std::string cached_uuid = "";
+static bool        g_firewall_installed = false;
 
-// ─── Key tier (set after successful auth, used to gate premium features) ──────
-static std::string g_key_tier       = xorstr_("free"); // "free", "vip", "tester"
-static bool        g_is_premium     = false;            // true when vip or tester
-static bool        g_firewall_installed = false;        // deferred: only installed for premium
-
-// ─── Config load flag (load once on first frame after auth success) ───────────
+// ─── Config load flag (load once on first frame) ──────────────────────────────
 static bool   g_config_loaded   = false;
-static bool   g_autologin_tried = false;
 
 // ─── Save state ───────────────────────────────────────────────────────────────
 enum SaveCfgState { SAVE_IDLE = 0, SAVE_INPROGRESS = 1, SAVE_DONE = 2 };
@@ -186,7 +170,7 @@ static void rbs_start_mem_monitor();
 // Memory & process security monitor defined in MemorySecurity.h
 
 // ─── Realtime log system (FIFO-based, matches draw.h) ─────────────────────────
-static const std::string REALTIME_LOG_FIFO_PATH_STR = std::string(xorstr_("/data/user/0/com.ryukobs.app/cache/pylogs"));
+static const std::string REALTIME_LOG_FIFO_PATH_STR = std::string(xorstr_("/data/user/0/com.dualspace.multispace.android/cache/pylogs"));
 static const char* REALTIME_LOG_FIFO_PATH = REALTIME_LOG_FIFO_PATH_STR.c_str();
 static std::deque<std::string>  realtime_logs;
 static std::mutex               realtime_logs_mutex;
@@ -209,7 +193,7 @@ static std::vector<std::string> get_realtime_logs_snapshot() {
 }
 
 static bool ensure_realtime_log_fifo() {
-    sc_mkdir(xorstr_("/data/user/0/com.ryukobs.app/cache"), 0777);
+    sc_mkdir(xorstr_("/data/user/0/com.dualspace.multispace.android/cache"), 0777);
     // Open existing path (O_NONBLOCK so we don't block on a FIFO with no writer)
     int fd = sc_open(REALTIME_LOG_FIFO_PATH, O_RDONLY | O_NONBLOCK, 0);
     if (fd >= 0) {
@@ -280,13 +264,13 @@ static void WriteSkinSelections() {
     for (auto& e : g_skin_list)
         if (e.selected_idx >= 0 && e.selected_idx < (int)e.skins.size())
             j[std::to_string(e.equip_id)] = e.skins[e.selected_idx];
-    std::string path = std::string(xorstr_("/data/user/0/com.ryukobs.app/cache/skinsel"));
+    std::string path = std::string(xorstr_("/data/user/0/com.dualspace.multispace.android/cache/skinsel"));
     int fd = sc_open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd >= 0) { std::string s = j.dump(); sc_write(fd, s.c_str(), s.size()); sc_close(fd); }
 }
 
 static void LoadSkinList() {
-    std::string path = std::string(xorstr_("/data/user/0/com.ryukobs.app/cache/skinlists"));
+    std::string path = std::string(xorstr_("/data/user/0/com.dualspace.multispace.android/cache/skinlists"));
     int fd = sc_open(path.c_str(), O_RDONLY, 0);
     if (fd < 0) return;
     off_t sz = sc_lseek(fd, 0, SEEK_END);
@@ -408,30 +392,6 @@ static std::string LoadHwidFromFile() {
     return std::string(buf);
 }
 
-// ─── Key persistence ──────────────────────────────────────────────────────────
-static void SaveKeyToFile(const std::string& key) {
-    if (key.empty()) return;
-    sc_mkdir(xorstr_("/sdcard/RyukoBSMod"), 0777);
-    sc_mkdir(xorstr_("/sdcard/RyukoBSMod/key"), 0777);
-    int fd = sc_open(KEY_SAVE_PATH.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd >= 0) { sc_write(fd, key.c_str(), key.size()); sc_close(fd); }
-}
-static std::string LoadKeyFromFile() {
-    int fd = sc_open(KEY_SAVE_PATH.c_str(), O_RDONLY, 0);
-    if (fd < 0) return xorstr_("");
-    char buf[64] = {};
-    int i = 0;
-    char c;
-    while (i < (int)sizeof(buf) - 1) {
-        ssize_t n = sc_read(fd, &c, 1);
-        if (n <= 0 || c == '\n') break;
-        buf[i++] = c;
-    }
-    buf[i] = '\0';
-    sc_close(fd);
-    return std::string(buf);
-}
-
 // ─── SaveConfig / LoadConfig ───────────────────────────────────────────────────
 static bool SaveConfig() {
     sc_mkdir(xorstr_("/sdcard/RyukoBSMod"), 0777);
@@ -439,8 +399,6 @@ static bool SaveConfig() {
     int fd = sc_open(CONFIG_SAVE_PATH.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return false;
     for (auto& kv : sync_bool) {
-        // Never persist premium-only bypass flags — prevents raw-file bypass
-        if (kv.first == xorstr_("bBypassPlugin") || kv.first == xorstr_("bBypassGameAndReport")) continue;
         sc_writef(fd, xorstr_("b|%s|%d\n"), kv.first.c_str(), kv.second ? 1 : 0);
     }
     for (auto& kv : sync_float)
@@ -471,8 +429,6 @@ static void LoadConfig() {
         if (!valPtr) continue; valPtr++;
         std::string k(key);
         if (type[0] == 'b') {
-            // Never load premium-only bypass flags from config — prevents raw-file bypass
-            if (k == xorstr_("bBypassPlugin") || k == xorstr_("bBypassGameAndReport")) continue;
             int v = 0; sscanf(valPtr, xorstr_("%d"), &v);
             if (sync_bool.count(k)) sync_bool[k] = (v != 0);
         } else if (type[0] == 'f') {
@@ -518,29 +474,7 @@ static std::string getDeviceName() {
     return s_cached;
 }
 
-// ─── Crypto / HWID (matches draw.h exactly) ──────────────────────────────────
-static std::string GetMD5Hash(const std::string& input) {
-    unsigned char digest[MD5_DIGEST_LENGTH];
-    MD5((unsigned char*)input.c_str(), input.size(), digest);
-    std::ostringstream ss;
-    for (int i = 0; i < MD5_DIGEST_LENGTH; i++)
-        ss << std::hex << std::setw(2) << std::setfill('0') << (int)digest[i];
-    return ss.str();
-}
-
-static std::string GetHMACSHA256(const std::string& key, const std::string& data) {
-    unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned int  digest_len = 0;
-    HMAC(EVP_sha256(),
-         key.c_str(),  static_cast<int>(key.size()),
-         reinterpret_cast<const unsigned char*>(data.c_str()), data.size(),
-         digest, &digest_len);
-    std::ostringstream ss;
-    for (unsigned int i = 0; i < digest_len; i++)
-        ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(digest[i]);
-    return ss.str();
-}
-
+// ─── Local HWID helper ────────────────────────────────────────────────────────
 static std::string GetCleanUUID_RBS() {
     JNIEnv* env; jvm->AttachCurrentThread(&env, NULL);
     jclass    atClass  = env->FindClass(xorstr_("android/app/ActivityThread"));
@@ -572,160 +506,6 @@ static void UpdateHardwareId() {
         std::string saved = LoadHwidFromFile();
         if (saved != cached_uuid) cached_uuid = saved;
     }
-}
-
-static std::string GenerateSecuritySignature_RBS(const std::string& hwid, const std::string& version) {
-    std::string secret = xorstr_("SJSIDIIDJEJRKRKRKKRDIIDIDKDKDKDKFKTJTJJFJFJJFFKFKKFKFKFKFIDIR");
-    std::string data   = std::string(xorstr_("hwid=")) + hwid + version;
-    return GetHMACSHA256(secret, data);
-}
-
-static std::string GetKeyGeneratorLink_RBS(const std::string& uuid) {
-    std::string sig = GenerateSecuritySignature_RBS(uuid, myLauncherVersion);
-    return std::string(xorstr_("https://ryukobs-hacks.up.railway.app/?hwid="))
-         + uuid + xorstr_("&v=") + myLauncherVersion + xorstr_("&signature=") + sig;
-}
-
-// ─── VerifyKeyWithServer_RBS (CURL + MD5 HMAC, matches draw.h) ───────────────
-static bool VerifyKeyWithServer_RBS(const std::string& key, const std::string& uuid) {
-    CURL* curl = curl_easy_init();
-    if (!curl) {
-        snprintf(auth_status, sizeof(auth_status), xorstr_("Error: CURL failed to initialize"));
-        return false;
-    }
-    char  errbuf[CURL_ERROR_SIZE]; errbuf[0] = 0;
-    char* ek = curl_easy_escape(curl, key.c_str(), key.length());
-    char* eu = curl_easy_escape(curl, uuid.c_str(), uuid.length());
-    if (!ek || !eu) {
-        if (ek) curl_free(ek); if (eu) curl_free(eu);
-        curl_easy_cleanup(curl);
-        snprintf(auth_status, sizeof(auth_status), xorstr_("Error: URL Encoding failed"));
-        return false;
-    }
-    long long req_ts = std::chrono::duration_cast<std::chrono::milliseconds>(
-                       std::chrono::system_clock::now().time_since_epoch()).count();
-    std::string req_ts_str = std::to_string(req_ts);
-    std::string req_sign_data = key + xorstr_(":") + uuid + xorstr_(":") + req_ts_str;
-    std::string req_sign_key  = xorstr_("SJSIDIIDJEJRKRKRKKRDIIDIDKDKDKDKFKTJTJJFJFJJFFKFKKFKFKFKFIDIR");
-    std::string req_sig = GetHMACSHA256(req_sign_key, req_sign_data);
-    char* ets = curl_easy_escape(curl, req_ts_str.c_str(), req_ts_str.length());
-    char* esig = curl_easy_escape(curl, req_sig.c_str(), req_sig.length());
-    std::string url = xorstr_("https://ryukobs-hacks.up.railway.app/verify?key=");
-    url += ek; url += xorstr_("&hwid="); url += eu;
-    if (ets)  { url += xorstr_("&ts=");  url += ets;  curl_free(ets);  }
-    if (esig) { url += xorstr_("&sig="); url += esig; curl_free(esig); }
-    curl_free(ek); curl_free(eu);
-    struct MemoryStruct chunk{}; chunk.memory = (char*)malloc(1); chunk.size = 0;
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteMemoryCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void*)&chunk);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, xorstr_("libcurl-agent/1.0"));
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errbuf);
-    CURLcode res    = curl_easy_perform(curl);
-    bool isSuccess  = false;
-    if (res == CURLE_OK) {
-        using json = nlohmann::json;
-        auto data  = json::parse(chunk.memory, nullptr, false);
-        if (data.is_discarded()) {
-            snprintf(auth_status, sizeof(auth_status), xorstr_("Bad Server Response!"));
-        } else if (data.contains(xorstr_("sig")) && data.contains(xorstr_("ts"))) {
-            bool        sv   = data.value(xorstr_("success"), false);
-            std::string sm   = data.value(xorstr_("message"), std::string(""));
-            std::string sts  = data[xorstr_("ts")].get<std::string>();
-            std::string ssig = data[xorstr_("sig")].get<std::string>();
-            std::string tier = data.value(xorstr_("tier"), std::string(xorstr_("free")));
-            // Sanitize tier to only known values to prevent injection
-            if (tier != xorstr_("vip") && tier != xorstr_("tester")) tier = xorstr_("free");
-            std::string SALT = xorstr_("sksoosirkdkeoeoKKAKKAKSKDjdjdjrjjrjrjrjrjr0292838383kdkdk");
-            std::string raw  = (sv ? xorstr_("true") : xorstr_("false")) + sts + uuid + tier;
-            std::string csig = GetHMACSHA256(SALT, raw);
-            if (csig == ssig) {
-                long long ts_val = std::stoll(sts);
-                long long now    = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                   std::chrono::system_clock::now().time_since_epoch()).count();
-                if (std::abs(now - ts_val) < 300000LL) {
-                    if (sv) {
-                        // Store tier — covered by the hash so it can't be spoofed
-                        g_key_tier   = tier;
-                        g_is_premium = (tier == xorstr_("vip") || tier == xorstr_("tester"));
-                        // Free users: force bypass flags off regardless of config
-                        if (!g_is_premium) {
-                            sync_bool[xorstr_("bBypassPlugin")]        = false;
-                            sync_bool[xorstr_("bBypassGameAndReport")] = false;
-                        }
-                        snprintf(auth_status, sizeof(auth_status), xorstr_("%s"),
-                                 sm.empty() ? xorstr_("Login Successful!") : sm.c_str());
-                        auth_state.store(AUTH_SUCCESS);
-                        SaveKeyToFile(key);
-                        isSuccess = true;
-                        push_realtime_log_line(xorstr_("[AUTH] Login successful."));
-                    } else {
-                        snprintf(auth_status, sizeof(auth_status), xorstr_("%s"),
-                                 sm.empty() ? xorstr_("Login Failed") : sm.c_str());
-                        push_realtime_log_line(std::string(xorstr_("[AUTH] Failed: ")) + sm);
-                    }
-                } else {
-                    snprintf(auth_status, sizeof(auth_status), xorstr_("Security: Response Expired"));
-                }
-            } else {
-                snprintf(auth_status, sizeof(auth_status), xorstr_("Security: Hash Mismatch Detected"));
-            }
-        } else {
-            snprintf(auth_status, sizeof(auth_status), xorstr_("Server Error: Invalid Protocol"));
-        }
-    } else {
-        size_t len = strlen(errbuf);
-        if (len > 0) snprintf(auth_status, sizeof(auth_status), xorstr_("CURL %d: %s"), res, errbuf);
-        else         snprintf(auth_status, sizeof(auth_status), xorstr_("CURL Error Code: %d"), res);
-    }
-    free(chunk.memory); curl_easy_cleanup(curl);
-    return isSuccess;
-}
-
-// ─── CheckVersion_RBS (matches draw.h exactly) ───────────────────────────────
-static bool CheckVersion_RBS(const std::string& current_version) {
-    CURL* curl = curl_easy_init();
-    if (!curl) return true;
-    struct MemoryStruct chunk{}; chunk.memory = (char*)malloc(1); chunk.size = 0;
-    std::string url = xorstr_("https://ryukobs-hacks.up.railway.app/version?v=") + current_version;
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteMemoryCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void*)&chunk);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
-    CURLcode res  = curl_easy_perform(curl);
-    bool isValid  = true;
-    if (res == CURLE_OK) {
-        using json = nlohmann::json;
-        auto result = json::parse(chunk.memory, nullptr, false);
-        if (!result.is_discarded() && result.contains(xorstr_("sig")) && result.contains(xorstr_("ts"))) {
-            bool        sv   = result.value(xorstr_("valid"), false);
-            std::string sm   = result.value(xorstr_("message"), std::string(""));
-            std::string sts  = result[xorstr_("ts")].get<std::string>();
-            std::string ssig = result[xorstr_("sig")].get<std::string>();
-            std::string SALT = xorstr_("039393oekdkdkdodoododkdkdkkdkdkdkdkdkkdejjejej3");
-            std::string raw  = (sv ? xorstr_("true") : xorstr_("false")) + sts + current_version;
-            std::string csig = GetHMACSHA256(SALT, raw);
-            if (csig == ssig) {
-                isValid = sv;
-                if (!isValid && !sm.empty())
-                    snprintf(auth_status, sizeof(auth_status), xorstr_("%s"), sm.c_str());
-            } else {
-                isValid = false;
-                snprintf(auth_status, sizeof(auth_status), xorstr_("Security: Version check tampered!"));
-            }
-        } else if (result.is_discarded()) {
-            isValid = false;
-        }
-    }
-    free(chunk.memory); curl_easy_cleanup(curl);
-    return isValid;
 }
 
 
@@ -1266,55 +1046,16 @@ void DrawMenu(ImGuiIO& io) {
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,     ImVec2(8.f*baseScreenScale, 6.f*baseScreenScale));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.f);
 
-    // ── Auto-login (once per session, matches draw.h) ────────────────────────
-    if (!g_autologin_tried && auth_state.load() != AUTH_SUCCESS && !is_authenticating.load()) {
-        g_autologin_tried = true;
-        std::string saved_key = LoadKeyFromFile();
-        if (!saved_key.empty()) {
-            strncpy(user_input_key, saved_key.c_str(), sizeof(user_input_key) - 1);
-            user_input_key[sizeof(user_input_key) - 1] = '\0';
-            snprintf(auth_status, sizeof(auth_status), xorstr_("Auto-login: checking saved key..."));
-            is_authenticating = true;
-            UpdateHardwareId();
-            std::string tmp_key(saved_key), tmp_hwid(cached_uuid);
-            std::thread([tmp_key, tmp_hwid]() {
-                JNIEnv* env; bool did_attach = false;
-                int stat = jvm->GetEnv((void**)&env, JNI_VERSION_1_6);
-                if (stat == JNI_EDETACHED && jvm->AttachCurrentThread(&env, NULL) == JNI_OK)
-                    did_attach = true;
-                if (CheckVersion_RBS(myLauncherVersion)) {
-                    snprintf(auth_status, sizeof(auth_status), xorstr_("Auto-login: connecting to server..."));
-                    VerifyKeyWithServer_RBS(tmp_key, tmp_hwid);
-                }
-                is_authenticating = false;
-                if (did_attach) jvm->DetachCurrentThread();
-            }).detach();
-        }
-    }
-
-    // ── Config: load once on first frame after auth success ──────────────────
-    if (auth_state.load() == AUTH_SUCCESS && !g_config_loaded) {
+    // ── Local Config & Shield init (runs once on first frame) ────────────────
+    if (!g_config_loaded) {
         g_config_loaded = true;
-        
-        // Install firewall only for premium users, deferred to after auth
-        if (g_is_premium && !g_firewall_installed) {
+        UpdateHardwareId();
+        if (!g_firewall_installed) {
             g_firewall_installed = true;
             install_firewall();
             rbs_start_security_monitor();
         }
-                LoadConfig();
-    }
-
-    // ── Per-frame bypass clamp: free users NEVER get bypass, every frame ──────
-    // This overrides sync_with_py.h defaults (both true), stale config files,
-    // and any value the Python sync thread may have written back.
-    if (auth_state.load() == AUTH_SUCCESS && !g_is_premium) {
-        sync_bool[xorstr_("bBypassPlugin")]        = false;
-        sync_bool[xorstr_("bBypassGameAndReport")] = false;
-    }
-    if (auth_state.load() == AUTH_SUCCESS && g_is_premium) {
-        sync_bool[xorstr_("bBypassPlugin")]        = true;
-        sync_bool[xorstr_("bBypassGameAndReport")] = true;
+        LoadConfig();
     }
 
     // ── FLOATING ICON — pure foreground drawlist, no ImGui window ────────────
@@ -1430,230 +1171,6 @@ void DrawMenu(ImGuiIO& io) {
             fdl->AddCircleFilled(center, 10.f, IM_COL32(200,20,20,70));
         }
 
-        ImGui::PopStyleVar(8);
-        ImGui::PopStyleColor(22);
-        return;
-    }
-
-    // ── LOGIN SCREEN — sci-fi / red-black-white redesign ─────────────────────
-    if (auth_state.load() != AUTH_SUCCESS) {
-        UpdateHardwareId();
-        std::string link = GetKeyGeneratorLink_RBS(cached_uuid);
-
-        // Fullscreen dark background + grid
-        ImDrawList* bgdl = ImGui::GetBackgroundDrawList();
-        bgdl->AddRectFilled(ImVec2(0,0), ImVec2(scrW,scrH), IM_COL32(4,3,3,255));
-        float gs2 = 44.f * baseScreenScale;
-        for (float gx = 0; gx < scrW; gx += gs2)
-            bgdl->AddLine(ImVec2(gx,0), ImVec2(gx,scrH), IM_COL32(180,15,15,12));
-        for (float gy = 0; gy < scrH; gy += gs2)
-            bgdl->AddLine(ImVec2(0,gy), ImVec2(scrW,gy), IM_COL32(180,15,15,12));
-        // Corner accent lines
-        float al = fminf(scrW, scrH) * 0.12f;
-        bgdl->AddLine(ImVec2(0,0), ImVec2(al,0), IM_COL32(210,20,20,180), 2.f);
-        bgdl->AddLine(ImVec2(0,0), ImVec2(0,al), IM_COL32(210,20,20,180), 2.f);
-        bgdl->AddLine(ImVec2(scrW,scrH), ImVec2(scrW-al,scrH), IM_COL32(210,20,20,180), 2.f);
-        bgdl->AddLine(ImVec2(scrW,scrH), ImVec2(scrW,scrH-al), IM_COL32(210,20,20,180), 2.f);
-
-        float winW   = fminf(scrW * 0.88f, 420.f);
-        float pad    = 18.f * baseScreenScale;
-        ImGui::SetNextWindowSizeConstraints(ImVec2(winW, 200), ImVec2(winW, scrH * 0.95f));
-        ImGui::SetNextWindowPos(ImVec2(scrW*0.5f, scrH*0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,     ImVec2(pad, pad));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,    8.f * baseScreenScale);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,  1.5f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,     4.f * baseScreenScale);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,      ImVec2(10.f*baseScreenScale, 10.f*baseScreenScale));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg,   ImVec4(0.055f,0.03f,0.03f,0.97f));
-        ImGui::PushStyleColor(ImGuiCol_Border,     ImVec4(0.55f,0.06f,0.06f,0.80f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBg,    ImVec4(0.10f,0.04f,0.04f,1.f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.16f,0.06f,0.06f,1.f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive,  ImVec4(0.20f,0.08f,0.08f,1.f));
-
-        if (ImGui::Begin(xorstr_("##RBSKeySystem"), nullptr,
-            ImGuiWindowFlags_NoCollapse  | ImGuiWindowFlags_NoTitleBar  |
-            ImGuiWindowFlags_NoResize    | ImGuiWindowFlags_NoMove      |
-            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize)) {
-
-            float ww = ImGui::GetWindowSize().x;
-            ImGui::SetWindowFontScale(baseScreenScale);
-
-            // ── Sci-fi header block ──────────────────────────────────────────
-            ImDrawList* ldl = ImGui::GetWindowDrawList();
-            ImVec2 hdrTL = ImGui::GetWindowPos();
-
-            // Logo + title row
-            float logoSzL = fmaxf(48.f * baseScreenScale, 38.f);
-            float logoRad  = logoSzL * 0.5f;
-            ImVec2 lc = ImVec2(hdrTL.x + pad + logoRad, hdrTL.y + pad + logoRad + 4.f);
-            ldl->AddCircleFilled(lc, logoRad + 3.f, IM_COL32(200,20,20,35));
-            ldl->AddCircleFilled(lc, logoRad, IM_COL32(10,4,4,255));
-            if (rbsLogoTexture != 0) {
-                ldl->AddImageRounded((ImTextureID)(uintptr_t)rbsLogoTexture,
-                    ImVec2(lc.x-logoRad, lc.y-logoRad), ImVec2(lc.x+logoRad, lc.y+logoRad),
-                    ImVec2(0,0), ImVec2(1,1), IM_COL32(255,255,255,255), logoRad);
-            }
-            ldl->AddCircle(lc, logoRad, IM_COL32(210,20,20,200), 48, 1.5f);
-
-            // Titles right of logo
-            float titleFsz = fmaxf(22.f * baseScreenScale, 15.f);
-            float subFsz   = fmaxf(11.f * baseScreenScale, 9.f);
-            float textX    = hdrTL.x + pad + logoSzL + 10.f * baseScreenScale;
-            float textY    = hdrTL.y + pad + 4.f;
-            ldl->AddText(TitleFont, titleFsz, ImVec2(textX, textY),
-                         IM_COL32(240,240,240,255), xorstr_("RYUKOBS MOD MENU"));
-            float subY = textY + titleFsz + 3.f;
-            ldl->AddText(nullptr, subFsz, ImVec2(textX, subY),
-                         IM_COL32(180,20,20,220), xorstr_("KEY SYSTEM"));
-
-            ImGui::SetCursorPos(ImVec2(0.f, logoSzL + pad * 2.f + 4.f));
-            ImGui::SetWindowFontScale(baseScreenScale * 0.88f);
-
-            // Divider with side brackets
-            {
-                ImVec2 cp = ImGui::GetCursorScreenPos();
-                float dy   = cp.y + ImGui::GetTextLineHeight()*0.5f;
-                float lx1  = cp.x, lx2 = cp.x + ww - pad*2;
-                float bW   = 6.f * baseScreenScale;
-                ldl->AddLine(ImVec2(lx1,dy), ImVec2(lx2,dy), IM_COL32(140,15,15,120), 1.f);
-                ldl->AddRectFilled(ImVec2(lx1,dy-3.f), ImVec2(lx1+bW,dy+3.f), IM_COL32(210,20,20,200), 1.f);
-                ldl->AddRectFilled(ImVec2(lx2-bW,dy-3.f), ImVec2(lx2,dy+3.f), IM_COL32(210,20,20,200), 1.f);
-            }
-            ImGui::Spacing(); ImGui::Spacing();
-
-            // ── Device info card ────────────────────────────────────────────
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f,0.03f,0.03f,1.f));
-            float cardH = ImGui::GetTextLineHeightWithSpacing() * 2.8f;
-            ImGui::BeginChild(xorstr_("##devcard"), ImVec2(-1, cardH), false, ImGuiWindowFlags_NoScrollbar);
-            ImGui::SetWindowFontScale(baseScreenScale * 0.82f);
-            ImGui::TextColored(ImVec4(0.5f,0.5f,0.5f,0.7f), xorstr_("DEVICE"));
-            ImGui::SameLine(0,0); ImGui::TextColored(ImVec4(0.55f,0.06f,0.06f,1.f), xorstr_(" : "));
-            ImGui::SameLine(); ImGui::Text(xorstr_("%s"), getDeviceName().c_str());
-            ImGui::TextColored(ImVec4(0.5f,0.5f,0.5f,0.7f), xorstr_("HWID  "));
-            ImGui::SameLine(0,0); ImGui::TextColored(ImVec4(0.55f,0.06f,0.06f,1.f), xorstr_(" : "));
-            ImGui::SameLine(); ImGui::Text(xorstr_("%.22s..."), cached_uuid.c_str());
-            ImGui::EndChild();
-            ImGui::PopStyleColor();
-
-            float btnH = fmaxf(36.f * baseScreenScale, 30.f);
-            ImGui::Spacing();
-            ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.12f,0.04f,0.04f,1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f,0.06f,0.06f,1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.30f,0.08f,0.08f,1.f));
-            if (ImGui::Button(xorstr_(" COPY HWID "), ImVec2(-1, btnH))) {
-                CopyLinkToClipboard(cached_uuid);
-                snprintf(auth_status, sizeof(auth_status), xorstr_("HWID copied to clipboard."));
-            }
-            ImGui::PopStyleColor(3);
-            ImGui::Spacing();
-            ImGui::SetCursorPosX((ww - ImGui::CalcTextSize(xorstr_("t.me/ryukobsnew")).x * baseScreenScale*0.82f) * 0.5f);
-            ImGui::TextColored(ImVec4(0.40f,0.40f,0.40f,0.65f), xorstr_("t.me/ryukobsnew"));
-
-            ImGui::Spacing();
-
-            // ── Step 1 ──────────────────────────────────────────────────────
-            {
-                ImVec2 cp = ImGui::GetCursorScreenPos();
-                float dy   = cp.y + ImGui::GetTextLineHeight()*0.5f;
-                float lx1  = cp.x, lx2 = cp.x + ww - pad*2;
-                ldl->AddLine(ImVec2(lx1,dy), ImVec2(lx2,dy), IM_COL32(140,15,15,100), 1.f);
-            }
-            ImGui::Spacing();
-            ImGui::TextColored(themeColor, xorstr_("01 - "));
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.88f,0.88f,0.88f,1.f), xorstr_("GET YOUR FREE KEY"));
-            ImGui::Spacing();
-            ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.10f,0.04f,0.04f,1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.70f,0.06f,0.06f,0.50f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.80f,0.08f,0.08f,0.70f));
-            if (ImGui::Button(xorstr_(" COPY GET-KEY LINK "), ImVec2(-1, btnH))) {
-                CopyLinkToClipboard(link);
-                snprintf(auth_status, sizeof(auth_status), xorstr_("Link copied! Paste in browser."));
-            }
-            ImGui::PopStyleColor(3);
-            ImGui::Spacing();
-
-            // ── Step 2 ──────────────────────────────────────────────────────
-            {
-                ImVec2 cp = ImGui::GetCursorScreenPos();
-                float dy   = cp.y + ImGui::GetTextLineHeight()*0.5f;
-                float lx1  = cp.x, lx2 = cp.x + ww - pad*2;
-                ldl->AddLine(ImVec2(lx1,dy), ImVec2(lx2,dy), IM_COL32(140,15,15,100), 1.f);
-            }
-            ImGui::Spacing();
-            ImGui::TextColored(themeColor, xorstr_("02 - "));
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.88f,0.88f,0.88f,1.f), xorstr_("ENTER YOUR KEY"));
-            ImGui::Spacing();
-
-            ImGui::PushItemWidth(-1);
-            if (ImGui::InputTextWithHint(xorstr_("##rbs_key"), xorstr_("Paste your key here..."),
-                user_input_key, IM_ARRAYSIZE(user_input_key)))
-                ShowSoftKeyboardInput();
-            ImGui::PopItemWidth();
-            ImGui::Spacing();
-
-            ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.10f,0.04f,0.04f,1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f,0.06f,0.06f,1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.30f,0.08f,0.08f,1.f));
-            if (ImGui::Button(xorstr_(" PASTE FROM CLIPBOARD "), ImVec2(-1, btnH))) {
-                std::string clip = getClipboard();
-                if (!clip.empty()) {
-                    strncpy(user_input_key, clip.c_str(), IM_ARRAYSIZE(user_input_key) - 1);
-                    snprintf(auth_status, sizeof(auth_status), xorstr_("Key pasted!"));
-                } else {
-                    snprintf(auth_status, sizeof(auth_status), xorstr_("Clipboard is empty."));
-                }
-            }
-            ImGui::PopStyleColor(3);
-            ImGui::Spacing(); ImGui::Spacing();
-
-            // ── Login button ─────────────────────────────────────────────────
-            float mainBtnH = fmaxf(46.f * baseScreenScale, 38.f);
-            ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.82f,0.07f,0.07f,1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.00f,0.12f,0.12f,1.f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(0.65f,0.04f,0.04f,1.f));
-            ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(1.f,1.f,1.f,1.f));
-            ImGui::SetWindowFontScale(baseScreenScale * 0.96f);
-            if (is_authenticating.load()) {
-                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.55f);
-                ImGui::Button(xorstr_("VERIFYING..."), ImVec2(-1, mainBtnH));
-                ImGui::PopStyleVar();
-            } else {
-                if (ImGui::Button(xorstr_("VERIFY KEY"), ImVec2(-1, mainBtnH))) {
-                    is_authenticating = true;
-                    snprintf(auth_status, sizeof(auth_status), xorstr_("Checking version..."));
-                    std::string temp_key(user_input_key), temp_hwid(cached_uuid);
-                    std::thread([temp_key, temp_hwid]() {
-                        JNIEnv* env; bool did_attach = false;
-                        int stat = jvm->GetEnv((void**)&env, JNI_VERSION_1_6);
-                        if (stat == JNI_EDETACHED && jvm->AttachCurrentThread(&env, NULL) == JNI_OK)
-                            did_attach = true;
-                        if (CheckVersion_RBS(myLauncherVersion)) {
-                            snprintf(auth_status, sizeof(auth_status), xorstr_("Connecting to server..."));
-                            VerifyKeyWithServer_RBS(temp_key, temp_hwid);
-                        }
-                        is_authenticating = false;
-                        if (did_attach) jvm->DetachCurrentThread();
-                    }).detach();
-                }
-            }
-            ImGui::PopStyleColor(4);
-
-            // ── Status message ───────────────────────────────────────────────
-            ImGui::Spacing();
-            ImGui::SetWindowFontScale(baseScreenScale * 0.82f);
-            if (auth_status[0] != '\0') {
-                float sw = ImGui::CalcTextSize(auth_status).x;
-                ImGui::SetCursorPosX((ww - sw) * 0.5f);
-                ImGui::TextColored(ImVec4(1.f,0.26f,0.26f,1.f), xorstr_("%s"), auth_status);
-            }
-            ImGui::SetWindowFontScale(1.f);
-        }
-        ImGui::End();
-        ImGui::PopStyleColor(5);
-        ImGui::PopStyleVar(5);
         ImGui::PopStyleVar(8);
         ImGui::PopStyleColor(22);
         return;
@@ -2061,7 +1578,7 @@ void DrawMenu(ImGuiIO& io) {
         // ── TAB 5: INFO ───────────────────────────────────────────────────────
         else if (ActiveTab == 5) {
             ImGui::TextColored(themeColor, xorstr_("MENU INFORMATION")); ImGui::Separator(); ImGui::Spacing();
-            ImGui::Text(xorstr_("Name    : RyukoBS Freemium")); ImGui::Spacing();
+            ImGui::Text(xorstr_("Name    : RyukoBS")); ImGui::Spacing();
             ImGui::Text(xorstr_("Version : %s"), myLauncherVersion.c_str()); ImGui::Spacing();
             ImGui::Text(xorstr_("FPS     : %.1f"), io.Framerate);
             ImGui::Spacing(); ImGui::Separator();
@@ -2082,30 +1599,7 @@ void DrawMenu(ImGuiIO& io) {
         }
         // ── TAB 6: SHIELD ─────────────────────────────────────────────────────
         else if (ActiveTab == 6) {
-        if (!g_is_premium) {
-            // ── Free-tier: upgrade prompt ────────────────────────────────────
-            ImGui::Spacing(); ImGui::Spacing();
-            ImGui::TextColored(ImVec4(1.f, 0.75f, 0.1f, 1.f), xorstr_("THIS FEATURE IS FOR PAID KEYS ONLY!"));
-            ImGui::Spacing();
-            ImGui::TextWrapped(xorstr_("Firewall, Anti-Cheat Bypass and Memory Security are premium features available to VIP and Tester key holders."));
-            ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
-            ImGui::TextWrapped(xorstr_("Purchase a PAID key to unlock:"));
-            ImGui::Spacing();
-            ImGui::BulletText(xorstr_("Network Firewall (block detection endpoints)"));
-            ImGui::BulletText(xorstr_("Anti-Cheat & Plugin Bypass"));
-            ImGui::BulletText(xorstr_("Memory Security (anti-dump, CRC32, canary)"));
-            ImGui::BulletText(xorstr_("Report Packet Drop"));
-            ImGui::BulletText(xorstr_("Cheat Scan Evasion"));
-            ImGui::BulletText(xorstr_("Plugin Whitelist Spoof"));
-            ImGui::BulletText(xorstr_("JNI / dlopen Hide"));
-            ImGui::BulletText(xorstr_("DNS Redirect & TLS Fingerprint Randomizer"));
-            ImGui::BulletText(xorstr_("Auto Disconnect on Detection"));
-            ImGui::BulletText(xorstr_("And more..."));
-            ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
-            ImGui::TextColored(themeColor, xorstr_("Current tier: FREE"));
-            ImGui::TextDisabled(xorstr_("Buy PAID key : t.me/ryukodevv"));
-        } else {
-            // ── Premium-tier: sub-tab bar ─────────────────────────────────────
+            // ── Shield sub-tab bar ────────────────────────────────────────────
             SubBtn(xorstr_("Bypass"),   1);
             SubBtn(xorstr_("Advanced"), 2);
             SubBtn(xorstr_("Firewall"), 3);
@@ -2579,7 +2073,6 @@ void DrawMenu(ImGuiIO& io) {
                     }
                 }
             } // end sub-tab switch
-        } // end else (premium)
         } // end else if (ActiveTab == 6)
         // ── TAB 9: SETTINGS ───────────────────────────────────────────────────
         else if (ActiveTab == 9) {
@@ -2861,6 +2354,7 @@ static void MyStart() {
                 ImFontConfig font_cfg;
                 font_cfg.OversampleH = 1; font_cfg.OversampleV = 1;
                 font_cfg.PixelSnapH  = true;
+                font_cfg.FontDataOwnedByAtlas = false;
 
                 // Use GetGlyphRangesDefault() — covers ASCII + Latin Extension.
                 // GetGlyphRangesChineseFull() produced a 8000-glyph atlas that
@@ -2870,7 +2364,7 @@ static void MyStart() {
                     28.5f, &font_cfg, io.Fonts->GetGlyphRangesDefault());
                 if (!TitleFont) TitleFont = io.Fonts->AddFontDefault();
                 font::lexend_bold = io.Fonts->AddFontFromMemoryTTF(
-                    (void*)lexend_bold, (int)lexend_bold_size, 28.f, &font_cfg,
+                    (void*)SabFont, (int)SabFont_size, 28.f, &font_cfg,
                     io.Fonts->GetGlyphRangesDefault());
                 if (!font::lexend_bold) font::lexend_bold = TitleFont;
                 io.FontDefault = TitleFont;
@@ -3031,7 +2525,7 @@ void* hack_thread(void*) {
     if (!libGame) { LOGI(xorstr_("[FATAL] Failed to get libGame base")); return 0; }
     LOGI(xorstr_("[OK] libGame.so at 0x%lx"), (unsigned long)libGame);
     
-    create_directory_recursive(xorstr_("/data/user/0/com.ryukobs.app/cache"));
+    create_directory_recursive(xorstr_("/data/user/0/com.dualspace.multispace.android/cache"));
     
 
     std::string pyPat = xorstr_("FD 7B BB A9 F9 0B 00 F9 F8 5F 02 A9 F6 57 03 A9 F4 4F 04 A9 FD 03 00 91 F4 03 04 AA F5 03 03 AA F6 03 02 AA F7 03 01 2A F8 03 00 AA");

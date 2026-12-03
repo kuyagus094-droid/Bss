@@ -7,9 +7,9 @@ using json = nlohmann::json;
 
 #include <fstream>
 
-const char* STYLE_PATH = xorstr_("/data/user/0/com.ryukobs.app/cache/style.json");
-const char* COLOR_PATH = xorstr_("/data/user/0/com.ryukobs.app/cache/color.json");
-const char* FEATURE_PATH = xorstr_("/data/user/0/com.ryukobs.app/cache/feature.json");
+const char* STYLE_PATH = xorstr_("/data/user/0/com.dualspace.multispace.android/cache/style.json");
+const char* COLOR_PATH = xorstr_("/data/user/0/com.dualspace.multispace.android/cache/color.json");
+const char* FEATURE_PATH = xorstr_("/data/user/0/com.dualspace.multispace.android/cache/feature.json");
 
 static int current_theme = 0;
 static float Rounding = 14.0f;

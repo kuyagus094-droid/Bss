@@ -5,7 +5,7 @@
 #include "hpp/imgui.h"
 #include "hpp/imgui/touch.h"
 #include "hpp/dlfcn.hpp"
-#include "imgui/backends/imgui_impl_android.h"
+#include "AImGui/ImGui/backends/imgui_impl_android.h"
 // #include "obfuscate.h"
 
 #include <android/input.h>

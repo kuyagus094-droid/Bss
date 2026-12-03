@@ -2,21 +2,9 @@
 
 #include "JNIStuff.h"
 #include "enc/StrEnc.h"
-#include "enc/json.hpp"
-#include "enc/md5.h"
 #include "Oxorany/oxorany.h"
-#include "curl/curl-android-arm64-v8a/include/curl/curl.h"
 
 JavaVM *jvm;
-
-using json = nlohmann::json;
-std::string g_Token, g_Auth;
-bool bValid = false;
-std::string EXP = " ";
-std::string mod_status = " ";
-std::string DeviceID;
-std::string DeviceModel = " ";
-std::string DeviceBrand;
 
 const char *GetAndroidID(JNIEnv *env, jobject context) {
     jclass contextClass = env->FindClass(OBFUSCATE("android/content/Context"));
@@ -61,27 +49,8 @@ const char *GetDeviceUniqueIdentifier(JNIEnv *env, const char *uuid) {
     return env->GetStringUTFChars(str, 0);
 }
 
-struct MemoryStruct {
-	char *memory;
-	size_t size;
-};
-
-static size_t WriteMemoryCallback(void *contents, size_t size, size_t nmemb, void *userp) {
-	size_t realsize = size * nmemb;
-	struct MemoryStruct *mem = (struct MemoryStruct *) userp;
-	
-	mem->memory = (char *) realloc(mem->memory, mem->size + realsize + 1);
-	if (mem->memory == NULL) {
-		return 0;
-	}
-	memcpy(&(mem->memory[mem->size]), contents, realsize);
-	mem->size += realsize;
-	mem->memory[mem->size] = 0;
-	return realsize;
-}
-
 int ShowSoftKeyboardInput() {
-	jint result;
+	jint result = 0;
 	jint flags = 0;
 	
 	JNIEnv *env;
@@ -210,157 +179,3 @@ std::string getClipboard() {
     jvm->DetachCurrentThread();
     return result.c_str();
 }
-
-
-
-std::string Login(const char *user_key) {
-    JNIEnv *env;
-    jvm->AttachCurrentThread(&env, 0);
-    
-    auto looperClass = env->FindClass(OBFUSCATE("android/os/Looper"));
-    auto prepareMethod = env->GetStaticMethodID(looperClass, OBFUSCATE("prepare"), OBFUSCATE("()V"));
-    env->CallStaticVoidMethod(looperClass, prepareMethod);
-    
-    jclass activityThreadClass = env->FindClass(OBFUSCATE("android/app/ActivityThread"));
-    jfieldID sCurrentActivityThreadField = env->GetStaticFieldID(activityThreadClass, OBFUSCATE("sCurrentActivityThread"), OBFUSCATE("Landroid/app/ActivityThread;"));
-    jobject sCurrentActivityThread = env->GetStaticObjectField(activityThreadClass, sCurrentActivityThreadField);
-    
-    jfieldID mInitialApplicationField = env->GetFieldID(activityThreadClass, OBFUSCATE("mInitialApplication"), OBFUSCATE("Landroid/app/Application;"));
-    jobject mInitialApplication = env->GetObjectField(sCurrentActivityThread, mInitialApplicationField);
-    
-    std::string hwid = user_key;
-    hwid += GetAndroidID(env, mInitialApplication);
-    hwid += GetDeviceModel(env);
-    hwid += GetDeviceBrand(env);
-    std::string UUID = GetDeviceUniqueIdentifier(env, hwid.c_str());
-    DeviceBrand = GetDeviceBrand(env);
-    DeviceModel = GetDeviceModel(env);
-    DeviceID = GetAndroidID(env, mInitialApplication);
-    jvm->DetachCurrentThread();
-    std::string errMsg;
-    
-    struct MemoryStruct chunk{};
-    chunk.memory = (char *) malloc(1);
-    chunk.size = 0;
-    
-    CURL *curl;
-    CURLcode res;
-    curl = curl_easy_init();
-    
-    
-    if (curl) {
-            std::string api_key = oxorany("https://pradaxca.cn/connect");
-        curl_easy_setopt(curl, CURLOPT_URL, (api_key.c_str()));
-        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-        curl_easy_setopt(curl, CURLOPT_DEFAULT_PROTOCOL, "https");
-        
-        struct curl_slist *headers = NULL;
-        headers = curl_slist_append(headers, oxorany("Content-Type: application/x-www-form-urlencoded"));
-        
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-        char data[4096];
-        sprintf(data, oxorany("game=BS&user_key=%s&serial=%s"), user_key, UUID.c_str());
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, data);
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteMemoryCallback);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *) &chunk);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-        
-        res = curl_easy_perform(curl);
-        if (res == CURLE_OK) {
-            try {
-                json result = json::parse(chunk.memory);
-                if (result[std::string(OBFUSCATE("status"))] == true) {
-                    std::string token = result[std::string(OBFUSCATE("data"))][std::string(OBFUSCATE("token"))].get<std::string>();
-                    time_t rng = result[std::string(OBFUSCATE("data"))][std::string(OBFUSCATE("rng"))].get<time_t>();
-                    
-                    EXP = result["data"]["EXP"].get<std::string>();
-                    mod_status = result["data"]["mod_status"].get<std::string>();
-                    
-                    if (rng + 30 > time(0)) {
-                        std::string auth = "BS";
-                        auth += "-";
-                        auth += user_key;
-                        auth += "-";
-                        auth += hwid;
-                        auth += "-";        
-                        auth += "Vm8Lk7Uj2JmsjCPVPVjrLa7zgfx3uz9E";
-                                                                      
-                        bValid = g_Token == g_Auth;
-                                           
-                        if (g_Token == g_Auth) {
-                                                        
-                        }
-                                         
-                   }
-                   
-                   
-                } else {
-                    errMsg = result[std::string(oxorany("reason"))].get<std::string>();
-                }
-           } catch (json::exception &e) {
-    errMsg.clear(); 
-}
-} else {
-    errMsg = curl_easy_strerror(res);
-}
-}
-curl_easy_cleanup(curl);
-jvm->DetachCurrentThread();
-return bValid ? "OK" : errMsg;
-}
-
-
-
-
-
-/*
-   
-if (curl) {
-    std::string api_key = oxorany("https://pastebin.com/raw/Gi5BLpAR");
-    curl_easy_setopt(curl, CURLOPT_URL, api_key.c_str());
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_DEFAULT_PROTOCOL, "https");
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteMemoryCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, (void *) &chunk);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-    
-    res = curl_easy_perform(curl);
-    if (res == CURLE_OK) {
-        try {
-            json result = json::parse(chunk.memory);
-            auto keys = result["keys"];
-            if (keys.contains(user_key)) {
-                std::string exp_date = keys[user_key];
-                
-                // Check expiry
-                time_t now = time(0);
-                struct tm tm_exp = {};
-                strptime(exp_date.c_str(), "%Y-%m-%d", &tm_exp);
-                time_t t_exp = mktime(&tm_exp);
-                
-                if (t_exp >= now) {
-                    bValid = true;
-                } else {
-                    errMsg = "KEY EXPIRED BUY @EXSTARCOOL";
-                }
-            } else {
-                errMsg = "KEY ERROR BUY @EXSTARCOOL";
-            }
-        } catch (json::exception &e) {
-            errMsg = "{";
-            errMsg += e.what();
-            errMsg += "}\n{";
-            errMsg += chunk.memory;
-            errMsg += "}";
-        }
-    } else {
-        errMsg = curl_easy_strerror(res);
-    }
-
-    curl_easy_cleanup(curl);
-}
-jvm->DetachCurrentThread();
-return bValid ? "OK" : errMsg;
-}*/

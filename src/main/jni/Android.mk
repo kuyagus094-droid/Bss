@@ -6,21 +6,6 @@ LOCAL_MODULE := libdobby
 LOCAL_SRC_FILES := Dobby/libraries/$(TARGET_ARCH_ABI)/libdobby.a
 include $(PREBUILT_STATIC_LIBRARY)
 
-include $(CLEAR_VARS)
-LOCAL_MODULE := libcurl
-LOCAL_SRC_FILES := curl/curl-android-$(TARGET_ARCH_ABI)/lib/libcurl.a
-include $(PREBUILT_STATIC_LIBRARY)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := libssl
-LOCAL_SRC_FILES := curl/openssl-android-$(TARGET_ARCH_ABI)/lib/libssl.a
-include $(PREBUILT_STATIC_LIBRARY)
-
-include $(CLEAR_VARS)
-LOCAL_MODULE := libcrypto
-LOCAL_SRC_FILES := curl/openssl-android-$(TARGET_ARCH_ABI)/lib/libcrypto.a
-include $(PREBUILT_STATIC_LIBRARY)
-
 
 include $(CLEAR_VARS)
 
@@ -39,8 +24,6 @@ LOCAL_ARM_MODE := arm
 
 
 LOCAL_C_INCLUDES += \
-    $(LOCAL_PATH)/curl/curl-android-$(TARGET_ARCH_ABI)/include \
-    $(LOCAL_PATH)/curl/openssl-android-$(TARGET_ARCH_ABI)/include \
     $(LOCAL_PATH) \
     $(LOCAL_PATH)/Main \
     $(LOCAL_PATH)/AImGui \
@@ -83,8 +66,7 @@ LOCAL_SRC_FILES := \
     AImGui/ImGui/imgui_widgets.cpp \
     AImGui/ImGui/imgui_tables.cpp \
     AImGui/ImGui/backends/imgui_impl_android.cpp \
-    AImGui/ImGui/backends/imgui_impl_opengl3.cpp \
-    imgui/FontData.cpp \
+    AImGui/ImGui/backends/imgui_impl_opengl3.cpp
 
 # --- CATATAN: Baris yang SAYA HAPUS dari aslinya ---
 # include/cpp/imgui.cpp
@@ -95,6 +77,6 @@ LOCAL_SRC_FILES := \
 
 LOCAL_LDLIBS := -llog -landroid -lEGL -lGLESv3 -lz -ldl
 
-LOCAL_STATIC_LIBRARIES := libdobby libcurl libssl libcrypto
+LOCAL_STATIC_LIBRARIES := libdobby
 
 include $(BUILD_SHARED_LIBRARY)

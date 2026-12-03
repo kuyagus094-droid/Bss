@@ -26,7 +26,7 @@ static ImVec2 aim_target_screen = ImVec2(0, 0);
 static std::atomic<bool> aim_target_valid{false};
 static std::atomic<bool> aim_target_visible{false};  // ✅ TAMBAHKAN INI
 
-static const char* ENTITY_FIFO_PATH = "/data/user/0/com.ryukobs.app/cache/esync";
+static const char* ENTITY_FIFO_PATH = "/data/user/0/com.dualspace.multispace.android/cache/esync";
 
 
 struct Entity {
@@ -266,7 +266,7 @@ static void update_aim_target() {
         return;
     s_last_aim_read = now;
 
-    const char* AIM_PATH = "/data/user/0/com.ryukobs.app/cache/aim_target";
+    const char* AIM_PATH = "/data/user/0/com.dualspace.multispace.android/cache/aim_target";
 
     // Use direct syscall fd read — bypasses any libc hook on open/read/close
     int fd = sc_open(AIM_PATH, O_RDONLY | O_NONBLOCK);

@@ -16,7 +16,7 @@ using json = nlohmann::json;
 #include "../AImGui/ImGui/imgui.h"
 
 
-#define FIFO_PATH xorstr_("/data/user/0/com.ryukobs.app/cache/sync")
+#define FIFO_PATH xorstr_("/data/user/0/com.dualspace.multispace.android/cache/sync")
 
 static std::map<std::string, bool> sync_bool = {
     // Aimbot

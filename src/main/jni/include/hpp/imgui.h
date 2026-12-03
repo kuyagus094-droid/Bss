@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../../imgui/imgui.h"
-#include "../../imgui/imstb_truetype.h"
-//#include "../../imgui/imstb_textedit.h"
-#include "../../imgui/imstb_rectpack.h"
-#include "../../imgui/backends/imgui_impl_android.h"
-#include "../../imgui/backends/imgui_impl_opengl3.h"
+#include "../../AImGui/ImGui/imgui.h"
+#include "../../AImGui/ImGui/imstb_truetype.h"
+//#include "../../AImGui/ImGui/imstb_textedit.h"
+#include "../../AImGui/ImGui/imstb_rectpack.h"
+#include "../../AImGui/ImGui/backends/imgui_impl_android.h"
+#include "../../AImGui/ImGui/backends/imgui_impl_opengl3.h"
